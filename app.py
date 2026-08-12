@@ -1,463 +1,533 @@
-import streamlit as st
-import pandas as pd
-import joblib
+import os
 
+import joblib
+import pandas as pd
+import streamlit as st
+
+from database import create_database
+from auth import login_page
+
+from modules.data_loader import load_dataset
 from modules.data_profiler import get_dataset_profile
 from modules.data_cleaner import clean_data
-from modules.model_selector import detect_problem_type
+
+from modules.target_detector import (
+    detect_target,
+    detect_problem_type,
+    get_target_suggestions,
+)
+
 from modules.model_training import train_models
+
 from modules.visualization import (
     numerical_plot,
     categorical_plot,
-    correlation_plot
+    correlation_plot,
+    box_plot,
+    scatter_plot,
 )
+
+from modules.analysis_report import generate_analysis_report
+
+from modules.prediction import generate_predictions, create_prediction_download
+
+
+MODEL_PATH = "best_model.pkl"
 
 
 st.set_page_config(
     page_title="AutoAnalyst",
-    page_icon="📊",
-    layout="wide"
+    page_icon="\u25c8",
+    layout="wide",
+    initial_sidebar_state="expanded",
 )
 
 
-# --------------------------------------------------
-# HEADER
-# --------------------------------------------------
+create_database()
 
-st.title("📊 AutoAnalyst")
 
-st.subheader(
-    "Automated Machine Learning & Data Analysis Platform"
-)
+# ---------------------------------------------------------------------
+# Session state initialization
+# ---------------------------------------------------------------------
 
+DEFAULT_STATE = {
+    "logged_in": False,
+    "analysis_complete": False,
+    "best_model": None,
+    "model_results": None,
+    "best_model_name": None,
+    "problem_type": None,
+    "target_column": None,
+    "profile": None,
+    "cleaning_summary": None,
+    "cleaned_df": None,
+}
+
+for key, default_value in DEFAULT_STATE.items():
+    if key not in st.session_state:
+        st.session_state[key] = default_value
+
+
+if not st.session_state.logged_in:
+    login_page()
+    st.stop()
+
+
+# ---------------------------------------------------------------------
+# Sidebar
+# ---------------------------------------------------------------------
+
+with st.sidebar:
+
+    st.markdown("### \u25c8 AutoAnalyst")
+    st.caption("Automated ML & Data Intelligence")
+
+    st.divider()
+
+    page = st.radio(
+        "WORKSPACE",
+        ["Dashboard", "Data Analysis", "Machine Learning", "Predictions"],
+    )
+
+    st.divider()
+
+    st.subheader("Account")
+    st.write(f"\U0001F464 {st.session_state.user_name}")
+    st.caption(st.session_state.user_email)
+
+    if st.button("Sign Out", use_container_width=True):
+        st.session_state.logged_in = False
+        st.session_state.pop("user_name", None)
+        st.session_state.pop("user_email", None)
+        st.session_state.pop("user_id", None)
+        st.rerun()
+
+
+st.title(f"Welcome back, {st.session_state.user_name}")
+st.caption("Data Intelligence Workspace")
+
+
+# ---------------------------------------------------------------------
+# Dataset upload (shared across all pages)
+# ---------------------------------------------------------------------
+
+st.subheader("Upload Dataset")
 st.write(
-    "Upload a dataset and AutoAnalyst automatically "
-    "profiles, cleans, visualizes and applies machine "
-    "learning models to the data."
+    "Upload a CSV or Excel dataset to begin automated "
+    "data analysis and machine learning."
 )
-
-
-# --------------------------------------------------
-# FILE UPLOAD
-# --------------------------------------------------
 
 uploaded_file = st.file_uploader(
-    "Upload Dataset",
-    type=["csv", "xlsx"]
+    "Upload CSV or Excel Dataset",
+    type=["csv", "xlsx"],
+    key="main_dataset",
 )
 
+if uploaded_file is None:
+    st.info("Upload a dataset to start analyzing your data.")
+    st.stop()
 
-if uploaded_file is not None:
+try:
+    df = load_dataset(uploaded_file)
 
-    try:
+except Exception as error:
+    st.error(str(error))
+    st.stop()
 
-        # Read dataset
-        if uploaded_file.name.endswith(".csv"):
-            df = pd.read_csv(uploaded_file)
+st.success(f"Dataset loaded successfully: {uploaded_file.name}")
 
+try:
+    profile = get_dataset_profile(df)
+
+except Exception as error:
+    st.error(f"Unable to analyze dataset: {error}")
+    st.stop()
+
+
+# ---------------------------------------------------------------------
+# Dashboard
+# ---------------------------------------------------------------------
+
+if page == "Dashboard":
+
+    st.header("\U0001F4CA Dataset Dashboard")
+
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("Rows", f"{profile['rows']:,}")
+    col2.metric("Columns", f"{profile['columns']:,}")
+    col3.metric("Missing Values", f"{profile['missing_values']:,}")
+    col4.metric("Duplicate Rows", f"{profile['duplicate_rows']:,}")
+
+    st.subheader("Dataset Preview")
+    st.dataframe(df.head(10), use_container_width=True)
+
+    st.subheader("Column Information")
+    st.dataframe(profile["column_info"], use_container_width=True)
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.subheader("Numerical Features")
+        if profile["numerical_columns"]:
+            for column in profile["numerical_columns"]:
+                st.write(f"\u2022 {column}")
         else:
-            df = pd.read_excel(uploaded_file)
+            st.caption("None detected.")
+
+    with col2:
+        st.subheader("Categorical Features")
+        if profile["categorical_columns"]:
+            for column in profile["categorical_columns"]:
+                st.write(f"\u2022 {column}")
+        else:
+            st.caption("None detected.")
+
+    if not profile["numerical_summary"].empty:
+        st.subheader("Numerical Statistics")
+        st.dataframe(profile["numerical_summary"], use_container_width=True)
 
 
-        st.success(
-            f"Successfully loaded {uploaded_file.name}"
-        )
+# ---------------------------------------------------------------------
+# Data Analysis
+# ---------------------------------------------------------------------
 
+elif page == "Data Analysis":
 
-        # --------------------------------------------------
-        # DATA PROFILING
-        # --------------------------------------------------
+    st.header("\U0001F50D Automated Data Analysis")
 
-        profile = get_dataset_profile(df)
+    if st.button(
+        "\U0001F9F9 Run Automatic Data Cleaning",
+        type="primary",
+        use_container_width=True,
+    ):
+        try:
+            cleaned_df, cleaning_summary = clean_data(df)
+            st.session_state.cleaned_df = cleaned_df
+            st.session_state.cleaning_summary = cleaning_summary
 
+        except Exception as error:
+            st.error(f"Cleaning failed: {error}")
 
-        st.header("📋 Dataset Overview")
+    if st.session_state.cleaned_df is not None:
 
+        cleaned_df = st.session_state.cleaned_df
+        cleaning_summary = st.session_state.cleaning_summary
+
+        st.success("Automatic data cleaning completed.")
 
         col1, col2, col3, col4 = st.columns(4)
-
-
-        col1.metric(
-            "Rows",
-            profile["rows"]
-        )
-
-        col2.metric(
-            "Columns",
-            profile["columns"]
-        )
-
+        col1.metric("Original Rows", f"{cleaning_summary['original_rows']:,}")
+        col2.metric("Final Rows", f"{cleaning_summary['final_rows']:,}")
         col3.metric(
-            "Missing Values",
-            profile["missing_values"]
+            "Duplicates Removed",
+            f"{cleaning_summary['duplicates_removed']:,}",
         )
-
         col4.metric(
-            "Duplicate Rows",
-            profile["duplicate_rows"]
+            "Missing Values After",
+            f"{cleaning_summary['missing_values_after']:,}",
         )
 
+        st.subheader("Cleaned Dataset")
+        st.dataframe(cleaned_df.head(20), use_container_width=True)
 
-        # --------------------------------------------------
-        # TABS
-        # --------------------------------------------------
+        cleaned_csv = cleaned_df.to_csv(index=False).encode("utf-8")
 
-        tab1, tab2, tab3, tab4 = st.tabs([
-            "🔍 Overview",
-            "🧹 Cleaning",
-            "📊 Visualization",
-            "🤖 Machine Learning"
-        ])
+        st.download_button(
+            "\u2B07\uFE0F Download Cleaned Dataset",
+            cleaned_csv,
+            "AutoAnalyst_Cleaned_Dataset.csv",
+            "text/csv",
+            use_container_width=True,
+        )
 
+    st.divider()
+    st.subheader("\U0001F4C8 Visual Analysis")
 
-        # ==================================================
-        # OVERVIEW TAB
-        # ==================================================
+    numerical_columns = df.select_dtypes(include="number").columns.tolist()
+    categorical_columns = df.select_dtypes(exclude="number").columns.tolist()
 
-        with tab1:
+    if numerical_columns:
+        selected_num = st.selectbox(
+            "Select numerical feature", numerical_columns
+        )
+        fig = numerical_plot(df, selected_num)
+        st.pyplot(fig, use_container_width=True)
 
-            st.subheader("Dataset Preview")
+    if categorical_columns:
+        selected_cat = st.selectbox(
+            "Select categorical feature", categorical_columns
+        )
+        fig = categorical_plot(df, selected_cat)
+        st.pyplot(fig, use_container_width=True)
 
-            st.dataframe(
-                df.head(10),
-                use_container_width=True
+    if numerical_columns:
+        st.subheader("\U0001F4E6 Outlier Analysis")
+        box_column = st.selectbox(
+            "Select feature for outlier analysis", numerical_columns
+        )
+        fig = box_plot(df, box_column)
+        st.pyplot(fig, use_container_width=True)
+
+    if len(numerical_columns) >= 2:
+        st.subheader("\U0001F517 Feature Relationship")
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+            x_column = st.selectbox("X-axis", numerical_columns)
+
+        with col2:
+            y_column = st.selectbox(
+                "Y-axis", numerical_columns, index=1
             )
 
+        if x_column != y_column:
+            fig = scatter_plot(df, x_column, y_column)
+            st.pyplot(fig, use_container_width=True)
 
-            st.subheader("Column Information")
+    if len(numerical_columns) >= 2:
+        st.subheader("\U0001F525 Correlation Analysis")
+        fig = correlation_plot(df)
 
+        if fig is not None:
+            st.pyplot(fig, use_container_width=True)
+
+
+# ---------------------------------------------------------------------
+# Machine Learning
+# ---------------------------------------------------------------------
+
+elif page == "Machine Learning":
+
+    st.header("\U0001F916 Machine Learning Studio")
+    st.write(
+        "Automatically detect the problem type, train multiple "
+        "models and select the best performer."
+    )
+
+    try:
+        suggested_target = detect_target(df)
+
+    except Exception:
+        suggested_target = df.columns[-1]
+
+    st.info(f"AutoAnalyst suggests **{suggested_target}** as the target column.")
+
+    target_options = list(df.columns)
+
+    target_column = st.selectbox(
+        "Target Column",
+        target_options,
+        index=target_options.index(suggested_target),
+    )
+
+    suggestions = get_target_suggestions(df)
+
+    if suggestions:
+        with st.expander("View automatic target suggestions"):
             st.dataframe(
-                profile["column_info"],
-                use_container_width=True
+                pd.DataFrame(suggestions),
+                use_container_width=True,
+                hide_index=True,
             )
 
+    try:
+        detected_problem_type = detect_problem_type(df[target_column])
+        st.success(f"Detected Problem Type: {detected_problem_type}")
 
-            col1, col2 = st.columns(2)
+    except Exception as error:
+        st.error(str(error))
+        st.stop()
 
+    if st.button(
+        "\U0001F680 Train & Compare Models",
+        type="primary",
+        use_container_width=True,
+    ):
 
-            with col1:
+        X = df.drop(columns=[target_column])
+        y = df[target_column]
 
-                st.subheader(
-                    "Numerical Features"
+        with st.spinner(
+            "AutoAnalyst is preprocessing data and training multiple models..."
+        ):
+            try:
+                (
+                    best_model,
+                    best_model_name,
+                    results,
+                    X_test,
+                    y_test,
+                    predictions,
+                ) = train_models(X, y, detected_problem_type)
+
+                st.session_state.best_model = best_model
+                st.session_state.model_results = results
+                st.session_state.best_model_name = best_model_name
+                st.session_state.problem_type = detected_problem_type
+                st.session_state.target_column = target_column
+                st.session_state.analysis_complete = True
+
+                joblib.dump(best_model, MODEL_PATH)
+
+                st.success(f"\U0001F3C6 Best Model: {best_model_name}")
+
+            except Exception as error:
+                st.error(f"Model training failed: {error}")
+
+    if st.session_state.model_results is not None:
+
+        st.subheader("\U0001F4CA Model Comparison")
+        st.dataframe(
+            st.session_state.model_results,
+            use_container_width=True,
+            hide_index=True,
+        )
+
+        st.subheader("\U0001F3C6 Selected Model")
+        st.success(st.session_state.best_model_name)
+
+        if os.path.exists(MODEL_PATH):
+            with open(MODEL_PATH, "rb") as model_file:
+                st.download_button(
+                    "\u2B07\uFE0F Download Best Model",
+                    model_file,
+                    "AutoAnalyst_Best_Model.pkl",
+                    "application/octet-stream",
+                    use_container_width=True,
                 )
 
-                for column in profile[
-                    "numerical_columns"
-                ]:
-
-                    st.write(
-                        "•",
-                        column
-                    )
-
-
-            with col2:
-
-                st.subheader(
-                    "Categorical Features"
-                )
-
-                for column in profile[
-                    "categorical_columns"
-                ]:
-
-                    st.write(
-                        "•",
-                        column
-                    )
-
-
-        # ==================================================
-        # CLEANING TAB
-        # ==================================================
-
-        with tab2:
-
-            st.subheader(
-                "Automated Data Cleaning"
+        if st.session_state.cleaning_summary is not None:
+            report = generate_analysis_report(
+                profile,
+                st.session_state.cleaning_summary,
+                st.session_state.problem_type,
+                st.session_state.target_column,
+                st.session_state.model_results,
+                st.session_state.best_model_name,
             )
-
-
-            cleaned_df = clean_data(df)
-
-
-            removed_duplicates = (
-                len(df) - len(cleaned_df)
-            )
-
-
-            st.write(
-                f"Duplicate rows removed: "
-                f"**{removed_duplicates}**"
-            )
-
-
-            remaining_missing = int(
-                cleaned_df.isnull().sum().sum()
-            )
-
-
-            st.write(
-                f"Remaining missing values: "
-                f"**{remaining_missing}**"
-            )
-
-
-            st.success(
-                "Automated cleaning completed."
-            )
-
-
-            st.subheader(
-                "Cleaned Dataset"
-            )
-
-
-            st.dataframe(
-                cleaned_df.head(10),
-                use_container_width=True
-            )
-
-
-            csv = cleaned_df.to_csv(
-                index=False
-            ).encode("utf-8")
-
 
             st.download_button(
-                "⬇️ Download Cleaned Dataset",
-                csv,
-                "cleaned_dataset.csv",
-                "text/csv"
+                "\U0001F4C4 Download Complete Analysis Report",
+                report,
+                "AutoAnalyst_Analysis_Report.txt",
+                "text/plain",
+                use_container_width=True,
+            )
+        else:
+            st.info(
+                "Run automatic data cleaning on the Data Analysis page "
+                "to enable the full analysis report."
             )
 
 
-        # ==================================================
-        # VISUALIZATION TAB
-        # ==================================================
+# ---------------------------------------------------------------------
+# Predictions
+# ---------------------------------------------------------------------
 
-        with tab3:
+elif page == "Predictions":
 
-            st.subheader(
-                "📊 Automated Data Visualization"
-            )
+    st.header("\U0001F52E Prediction Studio")
+    st.write(
+        "Upload unseen data and generate predictions using the "
+        "automatically selected model."
+    )
 
+    model = st.session_state.get("best_model")
 
-            numerical_columns = (
-                df.select_dtypes(
-                    include="number"
-                ).columns.tolist()
-            )
+    if model is None and os.path.exists(MODEL_PATH):
+        try:
+            model = joblib.load(MODEL_PATH)
+            st.session_state.best_model = model
 
+        except Exception as error:
+            st.error(f"Could not load saved model: {error}")
+            model = None
 
-            categorical_columns = (
-                df.select_dtypes(
-                    exclude="number"
-                ).columns.tolist()
-            )
+    if model is None:
+        st.warning("No trained model is available yet.")
+        st.info(
+            "Go to Machine Learning \u2192 select your target \u2192 "
+            "Train & Compare Models."
+        )
 
+    else:
+        col1, col2, col3 = st.columns(3)
 
-            if numerical_columns:
+        col1.metric(
+            "Model", st.session_state.get("best_model_name") or "Trained Model"
+        )
+        col2.metric(
+            "Problem Type", st.session_state.get("problem_type") or "Unknown"
+        )
+        col3.metric(
+            "Target", st.session_state.get("target_column") or "Unknown"
+        )
 
-                selected_num = st.selectbox(
-                    "Select numerical column",
-                    numerical_columns
-                )
+        st.divider()
 
+        prediction_file = st.file_uploader(
+            "Upload CSV or Excel file for prediction",
+            type=["csv", "xlsx"],
+            key="prediction_dataset",
+        )
 
-                fig = numerical_plot(
-                    df,
-                    selected_num
-                )
+        if prediction_file is not None:
 
+            try:
+                new_data = load_dataset(prediction_file)
 
-                st.pyplot(fig)
+            except Exception as error:
+                st.error(f"Could not read prediction dataset: {error}")
+                st.stop()
 
+            st.success(f"Prediction dataset loaded: {prediction_file.name}")
 
-            if categorical_columns:
+            st.subheader("\U0001F50D Prediction Data Preview")
+            st.dataframe(new_data.head(10), use_container_width=True)
 
-                selected_cat = st.selectbox(
-                    "Select categorical column",
-                    categorical_columns
-                )
+            target_column = st.session_state.get("target_column")
 
+            prediction_features = new_data.copy()
 
-                fig = categorical_plot(
-                    df,
-                    selected_cat
-                )
-
-
-                st.pyplot(fig)
-
-
-            if len(numerical_columns) >= 2:
-
-                st.subheader(
-                    "Correlation Analysis"
-                )
-
-
-                fig = correlation_plot(df)
-
-                st.pyplot(fig)
-
-
-        # ==================================================
-        # MACHINE LEARNING TAB
-        # ==================================================
-
-        with tab4:
-
-            st.subheader(
-                "🤖 Automated Machine Learning"
-            )
-
-
-            st.write(
-                "Select the target column that you "
-                "want the model to predict."
-            )
-
-
-            target_column = st.selectbox(
-                "Target Column",
-                df.columns
-            )
-
-
-            if st.button(
-                "🚀 Train Models"
-            ):
-
-                X = df.drop(
+            if target_column and target_column in prediction_features.columns:
+                prediction_features = prediction_features.drop(
                     columns=[target_column]
                 )
-
-                y = df[target_column]
-
-
-                problem_type = detect_problem_type(
-                    y
-                )
-
-
                 st.info(
-                    f"Detected Problem Type: "
-                    f"**{problem_type}**"
+                    f"Target column '{target_column}' was automatically removed."
                 )
 
+            st.subheader("\u2699\uFE0F Prediction Features")
+            st.write(
+                f"Using {prediction_features.shape[1]} features for prediction."
+            )
 
-                with st.spinner(
-                    "Training and comparing models..."
-                ):
-
-                    (
-                        best_model,
-                        best_model_name,
-                        results,
-                        X_test,
-                        y_test
-                    ) = train_models(
-                        X,
-                        y,
-                        problem_type
-                    )
-
-
-                if best_model is None:
-
-                    st.error(
-                        "Unable to train the models. "
-                        "Please check your dataset."
-                    )
-
-                else:
-
-                    st.success(
-                        f"Best Model: "
-                        f"**{best_model_name}**"
-                    )
-
-
-                    st.subheader(
-                        "Model Comparison"
-                    )
-
-
-                    st.dataframe(
-                        results,
-                        use_container_width=True
-                    )
-
-
-                    # Save model
-                    joblib.dump(
-                        best_model,
-                        "best_model.pkl"
-                    )
-
-
-                    st.success(
-                        "Best model saved successfully."
-                    )
-
-
-                    # Prediction section
-                    st.subheader(
-                        "🔮 Prediction"
-                    )
-
-
-                    prediction_file = st.file_uploader(
-                        "Upload new data for prediction",
-                        type=["csv"],
-                        key="prediction"
-                    )
-
-
-                    if prediction_file:
-
-                        new_data = pd.read_csv(
-                            prediction_file
+            if st.button(
+                "\U0001F52E Generate Predictions",
+                type="primary",
+                use_container_width=True,
+            ):
+                try:
+                    with st.spinner("Generating predictions..."):
+                        prediction_df = generate_predictions(
+                            model, prediction_features
                         )
 
+                    st.success("Predictions generated successfully!")
 
-                        predictions = (
-                            best_model.predict(
-                                new_data
-                            )
-                        )
+                    st.subheader("\U0001F4CA Prediction Results")
+                    st.dataframe(prediction_df, use_container_width=True)
 
+                    prediction_csv = create_prediction_download(prediction_df)
 
-                        prediction_df = pd.DataFrame({
-                            "Prediction": predictions
-                        })
+                    st.download_button(
+                        "\u2B07\uFE0F Download Predictions",
+                        prediction_csv,
+                        "AutoAnalyst_Predictions.csv",
+                        "text/csv",
+                        use_container_width=True,
+                    )
 
-
-                        st.dataframe(
-                            prediction_df,
-                            use_container_width=True
-                        )
-
-
-                        prediction_csv = (
-                            prediction_df
-                            .to_csv(index=False)
-                            .encode("utf-8")
-                        )
-
-
-                        st.download_button(
-                            "⬇️ Download Predictions",
-                            prediction_csv,
-                            "predictions.csv",
-                            "text/csv"
-                        )
-
-
-    except Exception as e:
-
-        st.error(
-            f"Unable to process dataset: {e}"
-        )
+                except Exception as error:
+                    st.error(f"Prediction failed: {error}")
