@@ -32,7 +32,19 @@ from modules.analysis_report import generate_analysis_report
 from modules.prediction import generate_predictions, create_prediction_download
 
 
-MODEL_PATH = "best_model.pkl"
+MODELS_DIR = "saved_models"
+
+
+def get_model_path(user_id):
+    """
+    Returns a model file path unique to the given user, so
+    concurrent users never read or overwrite each other's
+    trained models.
+    """
+
+    os.makedirs(MODELS_DIR, exist_ok=True)
+
+    return os.path.join(MODELS_DIR, f"user_{user_id}_model.pkl")
 
 
 st.set_page_config(
@@ -103,8 +115,38 @@ with st.sidebar:
         st.rerun()
 
 
+MODEL_PATH = get_model_path(st.session_state.user_id)
+
+
 st.title(f"Welcome back, {st.session_state.user_name}")
 st.caption("Data Intelligence Workspace")
+
+
+# ---------------------------------------------------------------------
+# Workflow stepper
+# ---------------------------------------------------------------------
+
+WORKFLOW_STEPS = ["Dashboard", "Data Analysis", "Machine Learning", "Predictions"]
+STEP_LABELS = ["Upload & Explore", "Clean & Visualize", "Train Models", "Predict"]
+
+current_step_index = WORKFLOW_STEPS.index(page)
+
+st.progress((current_step_index + 1) / len(WORKFLOW_STEPS))
+
+stepper_cols = st.columns(len(WORKFLOW_STEPS))
+
+for i, (col, label) in enumerate(zip(stepper_cols, STEP_LABELS)):
+
+    if i < current_step_index:
+        icon = "\u2705"          # completed
+    elif i == current_step_index:
+        icon = "\U0001F535"      # current
+    else:
+        icon = "\u26AA"          # upcoming
+
+    col.markdown(f"{icon} **{label}**")
+
+st.divider()
 
 
 # ---------------------------------------------------------------------
@@ -152,11 +194,13 @@ if page == "Dashboard":
 
     st.header("\U0001F4CA Dataset Dashboard")
 
-    col1, col2, col3, col4 = st.columns(4)
-    col1.metric("Rows", f"{profile['rows']:,}")
-    col2.metric("Columns", f"{profile['columns']:,}")
-    col3.metric("Missing Values", f"{profile['missing_values']:,}")
-    col4.metric("Duplicate Rows", f"{profile['duplicate_rows']:,}")
+    with st.container(border=True):
+        st.subheader("Dataset Health")
+        col1, col2, col3, col4 = st.columns(4)
+        col1.metric("Rows", f"{profile['rows']:,}")
+        col2.metric("Columns", f"{profile['columns']:,}")
+        col3.metric("Missing Values", f"{profile['missing_values']:,}")
+        col4.metric("Duplicate Rows", f"{profile['duplicate_rows']:,}")
 
     st.subheader("Dataset Preview")
     st.dataframe(df.head(10), use_container_width=True)
@@ -167,20 +211,22 @@ if page == "Dashboard":
     col1, col2 = st.columns(2)
 
     with col1:
-        st.subheader("Numerical Features")
-        if profile["numerical_columns"]:
-            for column in profile["numerical_columns"]:
-                st.write(f"\u2022 {column}")
-        else:
-            st.caption("None detected.")
+        with st.container(border=True):
+            st.subheader("Numerical Features")
+            if profile["numerical_columns"]:
+                for column in profile["numerical_columns"]:
+                    st.write(f"\u2022 {column}")
+            else:
+                st.caption("None detected.")
 
     with col2:
-        st.subheader("Categorical Features")
-        if profile["categorical_columns"]:
-            for column in profile["categorical_columns"]:
-                st.write(f"\u2022 {column}")
-        else:
-            st.caption("None detected.")
+        with st.container(border=True):
+            st.subheader("Categorical Features")
+            if profile["categorical_columns"]:
+                for column in profile["categorical_columns"]:
+                    st.write(f"\u2022 {column}")
+            else:
+                st.caption("None detected.")
 
     if not profile["numerical_summary"].empty:
         st.subheader("Numerical Statistics")
@@ -215,17 +261,19 @@ elif page == "Data Analysis":
 
         st.success("Automatic data cleaning completed.")
 
-        col1, col2, col3, col4 = st.columns(4)
-        col1.metric("Original Rows", f"{cleaning_summary['original_rows']:,}")
-        col2.metric("Final Rows", f"{cleaning_summary['final_rows']:,}")
-        col3.metric(
-            "Duplicates Removed",
-            f"{cleaning_summary['duplicates_removed']:,}",
-        )
-        col4.metric(
-            "Missing Values After",
-            f"{cleaning_summary['missing_values_after']:,}",
-        )
+        with st.container(border=True):
+            st.subheader("Cleaning Summary")
+            col1, col2, col3, col4 = st.columns(4)
+            col1.metric("Original Rows", f"{cleaning_summary['original_rows']:,}")
+            col2.metric("Final Rows", f"{cleaning_summary['final_rows']:,}")
+            col3.metric(
+                "Duplicates Removed",
+                f"{cleaning_summary['duplicates_removed']:,}",
+            )
+            col4.metric(
+                "Missing Values After",
+                f"{cleaning_summary['missing_values_after']:,}",
+            )
 
         st.subheader("Cleaned Dataset")
         st.dataframe(cleaned_df.head(20), use_container_width=True)
@@ -452,17 +500,19 @@ elif page == "Predictions":
         )
 
     else:
-        col1, col2, col3 = st.columns(3)
+        with st.container(border=True):
+            st.subheader("Active Model")
+            col1, col2, col3 = st.columns(3)
 
-        col1.metric(
-            "Model", st.session_state.get("best_model_name") or "Trained Model"
-        )
-        col2.metric(
-            "Problem Type", st.session_state.get("problem_type") or "Unknown"
-        )
-        col3.metric(
-            "Target", st.session_state.get("target_column") or "Unknown"
-        )
+            col1.metric(
+                "Model", st.session_state.get("best_model_name") or "Trained Model"
+            )
+            col2.metric(
+                "Problem Type", st.session_state.get("problem_type") or "Unknown"
+            )
+            col3.metric(
+                "Target", st.session_state.get("target_column") or "Unknown"
+            )
 
         st.divider()
 
