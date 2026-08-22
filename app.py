@@ -138,11 +138,11 @@ stepper_cols = st.columns(len(WORKFLOW_STEPS))
 for i, (col, label) in enumerate(zip(stepper_cols, STEP_LABELS)):
 
     if i < current_step_index:
-        icon = "\u2705"          # completed
+        icon = "\u2705"
     elif i == current_step_index:
-        icon = "\U0001F535"      # current
+        icon = "\U0001F535"
     else:
-        icon = "\u26AA"          # upcoming
+        icon = "\u26AA"
 
     col.markdown(f"{icon} **{label}**")
 
@@ -295,18 +295,14 @@ elif page == "Data Analysis":
     categorical_columns = df.select_dtypes(exclude="number").columns.tolist()
 
     if numerical_columns:
-        selected_num = st.selectbox(
-            "Select numerical feature", numerical_columns
-        )
+        selected_num = st.selectbox("Select numerical feature", numerical_columns)
         fig = numerical_plot(df, selected_num)
-        st.pyplot(fig, use_container_width=True)
+        st.plotly_chart(fig, use_container_width=True)
 
     if categorical_columns:
-        selected_cat = st.selectbox(
-            "Select categorical feature", categorical_columns
-        )
+        selected_cat = st.selectbox("Select categorical feature", categorical_columns)
         fig = categorical_plot(df, selected_cat)
-        st.pyplot(fig, use_container_width=True)
+        st.plotly_chart(fig, use_container_width=True)
 
     if numerical_columns:
         st.subheader("\U0001F4E6 Outlier Analysis")
@@ -314,7 +310,7 @@ elif page == "Data Analysis":
             "Select feature for outlier analysis", numerical_columns
         )
         fig = box_plot(df, box_column)
-        st.pyplot(fig, use_container_width=True)
+        st.plotly_chart(fig, use_container_width=True)
 
     if len(numerical_columns) >= 2:
         st.subheader("\U0001F517 Feature Relationship")
@@ -325,20 +321,18 @@ elif page == "Data Analysis":
             x_column = st.selectbox("X-axis", numerical_columns)
 
         with col2:
-            y_column = st.selectbox(
-                "Y-axis", numerical_columns, index=1
-            )
+            y_column = st.selectbox("Y-axis", numerical_columns, index=1)
 
         if x_column != y_column:
             fig = scatter_plot(df, x_column, y_column)
-            st.pyplot(fig, use_container_width=True)
+            st.plotly_chart(fig, use_container_width=True)
 
     if len(numerical_columns) >= 2:
         st.subheader("\U0001F525 Correlation Analysis")
         fig = correlation_plot(df)
 
         if fig is not None:
-            st.pyplot(fig, use_container_width=True)
+            st.plotly_chart(fig, use_container_width=True)
 
 
 # ---------------------------------------------------------------------
@@ -381,7 +375,8 @@ elif page == "Machine Learning":
 
     try:
         detected_problem_type = detect_problem_type(df[target_column])
-        st.success(f"Detected Problem Type: {detected_problem_type}")
+        badge_color = "blue" if detected_problem_type == "Classification" else "violet"
+        st.badge(detected_problem_type, icon="\U0001F3AF", color=badge_color)
 
     except Exception as error:
         st.error(str(error))
@@ -396,9 +391,19 @@ elif page == "Machine Learning":
         X = df.drop(columns=[target_column])
         y = df[target_column]
 
-        with st.spinner(
-            "AutoAnalyst is preprocessing data and training multiple models..."
-        ):
+        with st.status(
+            "AutoAnalyst is preprocessing data and training multiple models...",
+            expanded=True,
+        ) as status_box:
+
+            def _on_progress(model_name, step):
+                if step == "training":
+                    st.write(f"\U0001F504 Training {model_name}...")
+                elif step == "done":
+                    st.write(f"\u2705 {model_name} complete")
+                elif step == "failed":
+                    st.write(f"\u26A0\uFE0F {model_name} failed, skipping")
+
             try:
                 (
                     best_model,
@@ -407,7 +412,9 @@ elif page == "Machine Learning":
                     X_test,
                     y_test,
                     predictions,
-                ) = train_models(X, y, detected_problem_type)
+                ) = train_models(
+                    X, y, detected_problem_type, progress_callback=_on_progress
+                )
 
                 st.session_state.best_model = best_model
                 st.session_state.model_results = results
@@ -418,9 +425,18 @@ elif page == "Machine Learning":
 
                 joblib.dump(best_model, MODEL_PATH)
 
-                st.success(f"\U0001F3C6 Best Model: {best_model_name}")
+                status_box.update(
+                    label=f"\U0001F3C6 Best model: {best_model_name}",
+                    state="complete",
+                    expanded=False,
+                )
+
+                st.toast(f"Training complete — {best_model_name} selected!", icon="\U0001F3C6")
 
             except Exception as error:
+                status_box.update(
+                    label="Model training failed", state="error", expanded=True
+                )
                 st.error(f"Model training failed: {error}")
 
     if st.session_state.model_results is not None:
@@ -433,7 +449,9 @@ elif page == "Machine Learning":
         )
 
         st.subheader("\U0001F3C6 Selected Model")
-        st.success(st.session_state.best_model_name)
+        st.badge(
+            st.session_state.best_model_name, icon="\U0001F3C6", color="green"
+        )
 
         if os.path.exists(MODEL_PATH):
             with open(MODEL_PATH, "rb") as model_file:
@@ -541,9 +559,7 @@ elif page == "Predictions":
             prediction_features = new_data.copy()
 
             if target_column and target_column in prediction_features.columns:
-                prediction_features = prediction_features.drop(
-                    columns=[target_column]
-                )
+                prediction_features = prediction_features.drop(columns=[target_column])
                 st.info(
                     f"Target column '{target_column}' was automatically removed."
                 )
@@ -560,9 +576,7 @@ elif page == "Predictions":
             ):
                 try:
                     with st.spinner("Generating predictions..."):
-                        prediction_df = generate_predictions(
-                            model, prediction_features
-                        )
+                        prediction_df = generate_predictions(model, prediction_features)
 
                     st.success("Predictions generated successfully!")
 

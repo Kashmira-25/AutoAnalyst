@@ -1,126 +1,120 @@
-import matplotlib
-matplotlib.use("Agg")
+import plotly.express as px
+import plotly.graph_objects as go
 
-import matplotlib.pyplot as plt
-import numpy as np
+PLOTLY_TEMPLATE = "plotly_dark"
+ACCENT_COLOR = "#6C5CE7"
 
 
 def numerical_plot(df, column):
-    """Histogram + KDE-style distribution for a numerical column."""
+    """Interactive histogram for a numerical column."""
 
-    fig, ax = plt.subplots(figsize=(7, 4))
+    data = df[[column]].dropna()
 
-    data = df[column].dropna()
+    fig = px.histogram(
+        data, x=column, nbins=30,
+        title=f"Distribution of {column}",
+        color_discrete_sequence=[ACCENT_COLOR],
+    )
 
-    ax.hist(data, bins=30, color="#4C78A8", edgecolor="white")
-
-    ax.set_title(f"Distribution of {column}")
-    ax.set_xlabel(column)
-    ax.set_ylabel("Frequency")
-
-    fig.tight_layout()
+    fig.update_layout(
+        template=PLOTLY_TEMPLATE,
+        showlegend=False,
+        margin=dict(l=40, r=20, t=50, b=40),
+        yaxis_title="Frequency",
+    )
 
     return fig
 
 
 def categorical_plot(df, column, top_n=15):
-    """Bar chart of the most frequent categories in a column."""
+    """Interactive bar chart of the most frequent categories."""
 
-    fig, ax = plt.subplots(figsize=(7, 4))
+    counts = df[column].value_counts().head(top_n).reset_index()
+    counts.columns = [column, "Count"]
 
-    counts = df[column].value_counts().head(top_n)
+    fig = px.bar(
+        counts, x=column, y="Count",
+        title=f"Top categories in {column}",
+        color_discrete_sequence=["#F58518"],
+    )
 
-    ax.bar(counts.index.astype(str), counts.values, color="#F58518")
-
-    ax.set_title(f"Top categories in {column}")
-    ax.set_xlabel(column)
-    ax.set_ylabel("Count")
-
-    plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
-
-    fig.tight_layout()
+    fig.update_layout(
+        template=PLOTLY_TEMPLATE,
+        showlegend=False,
+        margin=dict(l=40, r=20, t=50, b=40),
+        xaxis_tickangle=-45,
+    )
 
     return fig
 
 
 def correlation_plot(df):
-    """Heatmap of correlations between numerical columns."""
+    """Interactive correlation heatmap between numerical columns."""
 
     numerical_df = df.select_dtypes(include="number")
 
     if numerical_df.shape[1] < 2:
         return None
 
-    corr = numerical_df.corr()
+    corr = numerical_df.corr().round(2)
 
-    fig, ax = plt.subplots(
-        figsize=(max(6, len(corr.columns) * 0.6),
-                  max(5, len(corr.columns) * 0.6))
+    fig = px.imshow(
+        corr,
+        text_auto=True,
+        color_continuous_scale="RdBu_r",
+        zmin=-1, zmax=1,
+        title="Correlation Heatmap",
     )
 
-    im = ax.imshow(corr.values, cmap="coolwarm", vmin=-1, vmax=1)
-
-    ax.set_xticks(range(len(corr.columns)))
-    ax.set_yticks(range(len(corr.columns)))
-    ax.set_xticklabels(corr.columns, rotation=45, ha="right")
-    ax.set_yticklabels(corr.columns)
-
-    for i in range(len(corr.columns)):
-        for j in range(len(corr.columns)):
-            ax.text(
-                j, i, f"{corr.values[i, j]:.2f}",
-                ha="center", va="center", color="black", fontsize=7
-            )
-
-    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
-
-    ax.set_title("Correlation Heatmap")
-
-    fig.tight_layout()
+    fig.update_layout(
+        template=PLOTLY_TEMPLATE,
+        margin=dict(l=40, r=20, t=50, b=40),
+    )
 
     return fig
 
 
 def box_plot(df, column):
-    """Box plot for outlier inspection of a numerical column."""
+    """Interactive box plot for outlier inspection."""
 
-    fig, ax = plt.subplots(figsize=(7, 4))
+    data = df[[column]].dropna()
 
-    data = df[column].dropna()
+    fig = px.box(
+        data, x=column,
+        title=f"Outlier Analysis: {column}",
+        color_discrete_sequence=["#72B7B2"],
+        points="outliers",
+    )
 
-    ax.boxplot(data, vert=False, patch_artist=True,
-               boxprops=dict(facecolor="#72B7B2"))
-
-    ax.set_title(f"Outlier Analysis: {column}")
-    ax.set_xlabel(column)
-
-    fig.tight_layout()
+    fig.update_layout(
+        template=PLOTLY_TEMPLATE,
+        margin=dict(l=40, r=20, t=50, b=40),
+    )
 
     return fig
 
 
 def scatter_plot(df, x_column, y_column):
-    """Scatter plot showing the relationship between two numerical columns."""
+    """Interactive scatter plot relating two numerical columns."""
 
-    fig, ax = plt.subplots(figsize=(7, 4))
-
-    ax.scatter(
-        df[x_column], df[y_column],
-        color="#54A24B", alpha=0.6, edgecolor="white"
+    fig = px.scatter(
+        df, x=x_column, y=y_column,
+        title=f"{x_column} vs {y_column}",
+        color_discrete_sequence=["#54A24B"],
+        opacity=0.7,
     )
 
-    ax.set_title(f"{x_column} vs {y_column}")
-    ax.set_xlabel(x_column)
-    ax.set_ylabel(y_column)
-
-    fig.tight_layout()
+    fig.update_layout(
+        template=PLOTLY_TEMPLATE,
+        margin=dict(l=40, r=20, t=50, b=40),
+    )
 
     return fig
 
 
 def generate_visualizations(df):
     """
-    Generates a dictionary of default visualizations for a dataset,
+    Generates a dictionary of default Plotly figures for a dataset,
     keyed by a descriptive name, useful for batch report generation.
     """
 
@@ -141,7 +135,6 @@ def generate_visualizations(df):
 
     if len(numerical_columns) >= 2:
         corr_fig = correlation_plot(df)
-
         if corr_fig is not None:
             figures["correlation_heatmap"] = corr_fig
 
