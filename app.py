@@ -29,7 +29,12 @@ from modules.visualization import (
 
 from modules.analysis_report import generate_analysis_report
 
-from modules.prediction import generate_predictions, create_prediction_download
+from modules.prediction import (
+    generate_predictions,
+    create_prediction_download,
+    build_feature_input_schema,
+    predict_single_record,
+)
 
 
 MODELS_DIR = "saved_models"
@@ -73,6 +78,7 @@ DEFAULT_STATE = {
     "profile": None,
     "cleaning_summary": None,
     "cleaned_df": None,
+    "feature_schema": None,
 }
 
 for key, default_value in DEFAULT_STATE.items():
@@ -423,6 +429,11 @@ elif page == "Machine Learning":
                 st.session_state.target_column = target_column
                 st.session_state.analysis_complete = True
 
+                try:
+                    st.session_state.feature_schema = build_feature_input_schema(X)
+                except Exception:
+                    st.session_state.feature_schema = None
+
                 joblib.dump(best_model, MODEL_PATH)
 
                 status_box.update(
@@ -485,6 +496,74 @@ elif page == "Machine Learning":
                 "Run automatic data cleaning on the Data Analysis page "
                 "to enable the full analysis report."
             )
+
+        # ---------------------------------------------------------
+        # Quick Predict: manually enter feature values and get an
+        # instant prediction from the trained model, without
+        # needing to upload a whole file.
+        # ---------------------------------------------------------
+
+        if st.session_state.feature_schema:
+
+            st.divider()
+            st.subheader("\U0001F52E Quick Predict")
+            st.caption(
+                "Enter values for each feature below to get an instant "
+                "prediction from the trained model."
+            )
+
+            with st.form("quick_predict_form", clear_on_submit=False):
+
+                feature_values = {}
+
+                for column, spec in st.session_state.feature_schema.items():
+
+                    if spec["type"] == "numerical":
+                        feature_values[column] = st.number_input(
+                            column,
+                            min_value=spec["min"],
+                            max_value=spec["max"],
+                            value=spec["mean"],
+                            key=f"quick_predict_{column}",
+                        )
+
+                    elif spec["type"] == "categorical":
+                        feature_values[column] = st.selectbox(
+                            column,
+                            spec["options"],
+                            key=f"quick_predict_{column}",
+                        )
+
+                    else:
+                        feature_values[column] = st.text_input(
+                            column,
+                            value=spec["default"],
+                            key=f"quick_predict_{column}",
+                        )
+
+                predict_clicked = st.form_submit_button(
+                    "\U0001F52E Predict", type="primary", use_container_width=True
+                )
+
+                if predict_clicked:
+
+                    try:
+                        result = predict_single_record(
+                            st.session_state.best_model, feature_values
+                        )
+
+                        if isinstance(result, float):
+                            result_display = f"{result:,.4f}".rstrip("0").rstrip(".")
+                        else:
+                            result_display = result
+
+                        st.success(
+                            f"Predicted {st.session_state.target_column}: "
+                            f"**{result_display}**"
+                        )
+
+                    except Exception as error:
+                        st.error(f"Prediction failed: {error}")
 
 
 # ---------------------------------------------------------------------
